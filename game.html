@@ -200,6 +200,7 @@ h1{
   background-image:linear-gradient(135deg,#2a1a05,#160d03),linear-gradient(135deg,#ffd23f,#ff7a3d 55%,#ffd23f);background-origin:border-box;background-clip:padding-box,border-box;
   color:var(--ink);cursor:pointer;-webkit-tap-highlight-color:transparent}
 .prize-card:active{transform:scale(.99)}
+.prize-card[hidden]{display:none}
 .prize-card .ffb-banner-sub{white-space:normal}
 .challenge-chip{margin:0 0 14px;padding:12px 16px;border-radius:16px;border:2px solid #ffd23f;background:rgba(255,210,63,.12);color:var(--ink);font-weight:800;font-size:14.5px;text-align:center}
 .challenge-chip b{color:#ffd23f}
@@ -686,11 +687,11 @@ h1{background:linear-gradient(100deg,#ffd23f 0%,#ff5fa8 55%,#ffffff 100%);-webki
   </button>
 
   <div class="challenge-chip" id="challengeChip" hidden></div>
-  <button class="prize-card" id="prizeCard" type="button" aria-label="Weekly prize from Friday Fat Burgers - see the weekly leaderboard">
+  <button class="prize-card" id="prizeCard" type="button" aria-label="Weekly prize - see the weekly leaderboard">
     <img class="ffb-banner-logo" id="prizeLogo" alt="Friday Fat Burgers">
     <span class="ffb-banner-text">
-      <span class="ffb-banner-title">🏆 Weekly Prize &middot; <b>Friday Fat Burgers</b></span>
-      <span class="ffb-banner-sub">Best 5 Daily Challenges of the week (Mon&ndash;Sun) added up wins a Friday Fat Burgers prize. Tap to see the board &rarr;</span>
+      <span class="ffb-banner-title" id="prizeTitle">🏆 Weekly Prize &middot; <b>Friday Fat Burgers</b></span>
+      <span class="ffb-banner-sub" id="prizeSub">Best 5 Daily Challenges of the week (Mon&ndash;Sun) added up wins a Friday Fat Burgers prize. Tap to see the board &rarr;</span>
     </span>
   </button>
 
@@ -706,8 +707,8 @@ h1{background:linear-gradient(100deg,#ffd23f 0%,#ff5fa8 55%,#ffffff 100%);-webki
       </div>
     </div>
     <div class="sport-toggle" id="sportToggle" role="group" aria-label="Choose a sport">
-      <button class="sport-btn active" id="sportBtnRugby" data-sport="rugby" type="button">Rugby League</button>
       <button class="sport-btn" id="sportBtnCricket" data-sport="cricket" type="button">Cricket</button>
+      <button class="sport-btn active" id="sportBtnRugby" data-sport="rugby" type="button">Rugby League</button>
     </div>
     <div class="mode-grid" id="modeGrid" role="group" aria-label="Choose a mode">
       <button class="mode-tile mode-tile-classic" id="modeTileClassic" data-mode="classic" type="button">
@@ -933,8 +934,8 @@ h1{background:linear-gradient(100deg,#ffd23f 0%,#ff5fa8 55%,#ffffff 100%);-webki
   <div class="dialog board-dialog" role="dialog" aria-modal="true" aria-labelledby="boardTitle">
     <h2 id="boardTitle">Leaderboard 🏆</h2>
     <div class="board-scope-toggle board-sport-toggle" id="boardSportToggle">
-      <button class="scope-btn active" id="boardSportRugby" type="button">🏉 Rugby League</button>
       <button class="scope-btn" id="boardSportCricket" type="button">🏏 Cricket</button>
+      <button class="scope-btn active" id="boardSportRugby" type="button">🏉 Rugby League</button>
     </div>
     <div class="board-tabs">
       <button class="tab-btn" id="tabClassic" type="button">Classic</button>
@@ -1685,7 +1686,7 @@ var S = {
   timerId:null, endsAt:0, blitzPlayed:false,
   guessTimerId:null, guessEndsAt:0,
   godTurns:GOD_TURNS, godWrong:0, classicStrikes:0, rlwcStrikes:0, originStrikes:0, hardcoreStrikes:0,
-  triviaStrikes:0, triviaAsked:{}, triviaCorrectStreak:0, originStatesSeen:{}, sport:"rugby",
+  triviaStrikes:0, triviaAsked:{}, cDaily:false, triviaCorrectStreak:0, originStatesSeen:{}, sport:"rugby",
   cricketGodFormat:"Test", cricketGodAsked:{}
 };
 
@@ -2169,7 +2170,39 @@ function aggregateWeekly(rowsByDay){
     return t;
   }).sort(function(a,b){ return b.pts-a.pts; }).slice(0,15);
 }
+/* Cricket weekly prize: each player's best score in every cricket mode this week (Mon..today), added up.
+   Rewards trying every mode rather than grinding one. Players matched by display name. */
+var CRICKET_WEEK_MODES=["classic","blitz","hardcore","god","trivia"];
+function aggregateCricketWeekly(rowsByMode){
+  var tot={};
+  rowsByMode.forEach(function(rows){
+    var seen={};
+    rows.sort(function(a,b){ return b.pts-a.pts; }).forEach(function(e){
+      var k=String(e.name||"Player").trim().toLowerCase(); if (seen[k]) return; seen[k]=1;
+      var t=tot[k]||(tot[k]={name:e.name||"Player", avatar:e.avatar, pts:0, modes:0, ruckPass:false});
+      t.pts+=e.pts; t.modes++; if (e.ruckPass) t.ruckPass=true;
+    });
+  });
+  return Object.keys(tot).map(function(k){ var t=tot[k]; t.meta=t.modes+(t.modes===1?" mode played":" modes played"); return t; })
+    .sort(function(a,b){ return b.pts-a.pts; }).slice(0,15);
+}
+function weeklyCricketGet(cb){
+  var cutoff=startOfWeek(), days=weekDayStrs();
+  function inWeek(rows){ return rows.filter(function(e){ return e.date && e.date>=cutoff; }); }
+  function local(){
+    var list; try{ list=JSON.parse(store.get("ol_board")||"[]"); }catch(e){ list=[]; }
+    var by=CRICKET_WEEK_MODES.map(function(m){ return inWeek(list.filter(function(e){ return e.mode==="cricket_"+m; })); });
+    by.push(inWeek(list.filter(function(e){ return e.mode==="cricket_daily"; })));
+    cb(aggregateCricketWeekly(by),false);
+  }
+  if (!fireDb) return local();
+  function grab(q){ return q.get().then(function(snap){ var r=[]; snap.forEach(function(x){ r.push(x.data()); }); return r; }); }
+  var ps=CRICKET_WEEK_MODES.map(function(m){ return grab(boardCollection("cricket_"+m).orderBy("pts","desc").limit(100)).then(inWeek); });
+  ps.push(Promise.all(days.map(function(d){ return grab(boardCollection("cricket_daily",d).orderBy("pts","desc").limit(100)); })).then(function(by){ return inWeek([].concat.apply([],by)); }));
+  Promise.all(ps).then(function(by){ cb(aggregateCricketWeekly(by),true); }).catch(local);
+}
 function weeklyDailyGet(cb){
+  if (boardSport==="cricket") return weeklyCricketGet(cb);
   var days=weekDayStrs();
   function local(){
     var list; try{ list=JSON.parse(store.get("ol_board")||"[]"); }catch(e){ list=[]; }
@@ -2278,7 +2311,7 @@ function renderHof(){
 function renderBoard(mode){
   var ol=$("boardList"); ol.textContent="";
   $("hofGrid").hidden = mode!=="global";
-  var isDailyRugby = mode==="daily" && boardSport!=="cricket";
+  var isDailyRugby = mode==="daily";   // rugby Daily or cricket Historic: Today / Weekly Prize toggle
   var showsToggle = SCOPE_TOGGLE_MODES.indexOf(mode)!==-1 || isDailyRugby;
   $("boardScopeToggle").hidden = !showsToggle;
   $("scopeAllTime").hidden = isDailyRugby;   // Daily boards are one day at a time: Today or the Weekly Prize total
@@ -2293,14 +2326,14 @@ function renderBoard(mode){
     if (myMode!==boardMode || mySport!==boardSport) return;   // a different tab was tapped while this was loading
     var scopeText = isGlobal ? "🌐 Global leaderboard" : "📱 This device only";
     if (showsToggle) scopeText += scopeForQuery==="today" ? " · today only" : scopeForQuery==="week" ? " · this week" : " · all-time";
-    if (weeklyDaily) scopeText = (isGlobal ? "🌐 Global leaderboard" : "📱 This device only")+" · 🏆 Weekly Prize: best 5 Dailies of the week (Mon–Sun) · Friday Fat Burgers";
-    else if (isDailyRugby){ var c=dailyClub(); if (c) scopeText += " · Today: "+c; }
+    if (weeklyDaily) scopeText = (isGlobal ? "🌐 Global leaderboard" : "📱 This device only")+(boardSport==="cricket" ? " · 🏆 Weekly Prize: your best score in each cricket mode, Mon–Sun, added up · Gibson Country Style Jerky" : " · 🏆 Weekly Prize: best 5 Dailies of the week (Mon–Sun) · Friday Fat Burgers");
+    else if (isDailyRugby && boardSport!=="cricket"){ var c=dailyClub(); if (c) scopeText += " · Today: "+c; }
     if (mode==="global") scopeText += " · lifetime points, every mode combined";
     $("boardScope").textContent = scopeText;
     ol.textContent="";
     if (!list.length){
       var li=document.createElement("li"); li.className="board-empty";
-      li.textContent=weeklyDaily ? "No Daily scores yet this week — be the first on the board!" : "No scores yet — go set one!";
+      li.textContent=weeklyDaily ? "No scores yet this week — be the first on the board!" : "No scores yet — go set one!";
       ol.appendChild(li); return;
     }
     var medals=["🥇","🥈","🥉"];
@@ -2333,7 +2366,7 @@ function openBoard(mode, sport){
   $("tabTrivia").textContent = isCr ? "🧠 Cricket Trivia" : "🧠 Trivia";
   $("tabClassic").textContent = isCr ? "Test Match" : "Classic";
   $("tabHardcore").textContent = isCr ? "Big Bash" : "League Legend";
-  $("tabDaily").textContent = isCr ? "Historic" : "Daily";
+  $("tabDaily").textContent = isCr ? "Cricket Daily" : "Daily";
   $("tabGod").textContent = isCr ? "👑 Cricket God" : "👑 God";
   boardScope="all";   // always land on All-Time when switching tabs
   $("scopeAllTime").classList.add("active");
@@ -2402,10 +2435,10 @@ function renderGodBox(){
    into daily mode and starts the round in one go (spin() already handles that for "daily"). */
 function renderDailyBanner(){
   var b=$("dailyBanner");
-  if (!S.data || S.active || S.sport==="cricket"){ b.hidden=true; return; }   // cricket's Historic is a mode tile now, not a banner
+  if (!S.data || S.active){ b.hidden=true; return; }
   var club=dailyClub();
   if (!club){ b.hidden=true; return; }
-  $("dailyBannerLabel").textContent = S.sport==="cricket" ? "Today's Historic matchup:" : "Today's challenge:";
+  $("dailyBannerLabel").textContent = S.sport==="cricket" ? "Today's Cricket Daily:" : "Today's challenge:";
   $("dailyBannerClub").textContent=club;
   var streak=parseInt(store.get(dailyStreakKey())||"0",10);
   var sEl=$("dailyBannerStreak");
@@ -2832,7 +2865,7 @@ function spin(){
   if (S.mode==="daily"){
     if (S.active) return;
     var dClub;
-    if (S.sport==="cricket"){
+    if (S.sport==="cricket" && !S.cDaily){
       /* Historic is a normal mode now, not a daily: every tap draws a random real Test series (never the one just played). */
       var hs=HISTORIC_DATA ? allTimeTeams(HISTORIC_DATA) : [];
       /* Each series has two sides ("2005 Ashes · Australia" / "2005 Ashes · England"). After you finish one side, the next
@@ -2947,7 +2980,7 @@ function startRound(team, keepGodTurns){
   } else if (S.mode==="daily"){
     S.team=team; S.roster=buildHardcoreRoster(team);
     $("teamVal").textContent=team;
-    if (S.sport!=="cricket"){   // cricket's Historic isn't a daily any more, so no streak
+    if (S.sport!=="cricket" || S.cDaily){   // cricket's free-play Historic has no streak; the Cricket Daily does
       var streakNow=updateDailyStreak();   // counts this as today's Daily play — see updateDailyStreak's own comment
       if (streakNow>=3) unlockAchievement("streak3");
       if (streakNow>=7) unlockAchievement("streak7");
@@ -3049,12 +3082,12 @@ function endRound(reason){
       updateBest("ol_best_hardcore", S.roundPts);
     }
     if (S.mode==="hardcore" && S.found.length>=20) unlockAchievement(S.sport==="cricket" ? "bbl20" : "historian");
-    if (S.mode==="daily" && S.roundPts>0){
+    if (S.mode==="daily" && S.roundPts>0 && (S.sport!=="cricket" || S.cDaily)){   // only the shared Cricket Daily goes on the board; free-play Historic is device-only
       var dMeta=S.team+" · "+S.found.length+(S.found.length===1?" player":" players");
       boardAdd({name:S.name, avatar:S.avatar, mode:"daily", pts:S.roundPts, day:todayStr(),
         meta:dMeta, date:Date.now()});
       maybeUpdateCreatorScore("daily", {pts:S.roundPts, meta:dMeta, date:Date.now()});
-      if (CHALLENGE && CHALLENGE.day===todayStr() && S.sport!=="cricket"){
+      if (CHALLENGE && CHALLENGE.day===todayStr() && (S.sport==="cricket")===!!CHALLENGE.cricket){
         track(S.roundPts>CHALLENGE.pts ? "challenge_won" : "challenge_played");
         setTimeout(function(){ say(S.roundPts>CHALLENGE.pts ? "You beat "+CHALLENGE.by+"! "+S.roundPts+" vs "+CHALLENGE.pts+" 🔥" : S.roundPts===CHALLENGE.pts ? "Dead heat with "+CHALLENGE.by+" — "+S.roundPts+" each!" : CHALLENGE.by+" still leads, "+CHALLENGE.pts+" to your "+S.roundPts+". Tap Challenge a mate and send it back 😏", S.roundPts>=CHALLENGE.pts?"ok":"info"); },50);
       }
@@ -3385,8 +3418,8 @@ function buildShareText(roomId){
   if (roomId) qp.push("c="+roomId);   // lets whoever opens it land straight in the same chat room
   /* Challenge links: a Daily / Trivia of the Day share opens that exact round for the friend, and a Daily
      share also carries the sharer's score + name so the friend sees "beat Joey's 120 pts" and gets told how they did. */
-  if (S.mode==="daily" && S.sport!=="cricket"){
-    qp.push("play=daily","beat="+Math.max(0,S.roundPts|0),"by="+encodeURIComponent(String(S.name||"A mate").slice(0,24)),"d="+todayStr());
+  if (S.mode==="daily" && (S.sport!=="cricket" || S.cDaily)){
+    qp.push("play="+(S.sport==="cricket"?"cricket-daily":"daily"),"beat="+Math.max(0,S.roundPts|0),"by="+encodeURIComponent(String(S.name||"A mate").slice(0,24)),"d="+todayStr());
   } else if (S.mode==="triviaday"){
     qp.push("play="+(S.sport==="cricket"?"cricket-trivia":"trivia"));
   }
@@ -3403,7 +3436,7 @@ function buildShareText(roomId){
   } else if (S.mode==="hardcore"){
     line="League Legend · "+(S.team||"")+" · "+S.roundPts+" pts · "+S.found.length+" "+(S.found.length===1?"player":"players");
   } else if (S.mode==="daily"){
-    line=(S.sport==="cricket"?"Historic":"Daily Challenge")+" · "+(S.team||"")+" · "+S.roundPts+" pts";
+    line=(S.sport==="cricket"?(S.cDaily?"Cricket Daily":"Historic"):"Daily Challenge")+" · "+(S.team||"")+" · "+S.roundPts+" pts";
   } else if (S.mode==="god"){
     var turnsUsed=S.godTurnLimit-S.godTurns;
     line=(S.sport==="cricket"?"Cricket God Mode ("+S.cricketGodFormat+")":"Rugby League God")+" · "+S.total+"/"+GOD_TARGET+" pts in "+turnsUsed+" "+(turnsUsed===1?"turn":"turns");
@@ -3664,8 +3697,8 @@ function enterSuperLeague(){
   S.sl=true; S.era=e; clearRound(); renderMode();
   say("Super League Era: names from the 1995\u201397 ARL and Super League seasons only. Tap Team to draw a club, then name players with "+CLASSIC_MAX_GAMES+" "+unit()+" or fewer. Race to "+WIN_SCORE+" points.","info");
 }
-function setMode(mode){
-  S.sl=false;
+function setMode(mode,keepCDaily){
+  S.sl=false; if (!keepCDaily) S.cDaily=false;
   if (S.sport==="cricket"){
     var cd = (mode==="classic") ? TEST_DATA : (mode==="daily") ? HISTORIC_DATA : CRICKET_DATA;
     if (cd){ S.data=cd; S.era=cd.eras[0]||""; }
@@ -3682,7 +3715,8 @@ function setMode(mode){
     : S.mode==="hardcore"
     ? (S.sport==="cricket" ? "Big Bash Mode: 10 minutes per club, no games cap — tap Team for a random BBL club and name anyone who's ever played for them." : "League Legend: 10 minutes per club, no games cap — tap Team for a random club and name anyone who's ever played for them, 1998–2026.")
     : S.mode==="daily"
-    ? (S.sport==="cricket"
+    ? (S.sport==="cricket" && S.cDaily ? "Cricket Daily: the same Test series side for everyone today. Tap Team to lock it in, then name the squad. 5-minute clock — the fewer Tests a player had, the more they're worth."
+      : S.sport==="cricket"
         ? "Historic: tap Team for a real Test series and name the squad of one side (say England in the 2005 Ashes) — then tap again for the other side. 5-minute clock — the fewer Tests a player had, the more he's worth."
         : "Daily Challenge: same club and season for everyone today. Tap Team to lock it in, then name everyone who played in that club's finals campaign that year. 5-minute clock.")
     : S.mode==="god"
@@ -3726,11 +3760,11 @@ function switchSport(sport){
   S.mode="classic";
   if (sport==="cricket"){ var cdata=(TEST_DATA||CRICKET_DATA); S.data=cdata; S.isDemo=false; S.era=cdata?(cdata.eras[0]||""):""; CLASSIC_MAX_GAMES=TEST_CLASSIC_MAX_GAMES; }
   else { S.data=RUGBY_DATA; S.isDemo=RUGBY_IS_DEMO; S.era=""; }
-  renderEraOptions(); renderDataStatus(); newGame();
+  renderEraOptions(); renderDataStatus(); newGame(); renderPrizeCard();
 }
 Array.prototype.forEach.call(document.querySelectorAll(".sport-btn"),function(btn){
   btn.addEventListener("click",function(){
-    sndClick(); switchSport(btn.dataset.sport);
+    sndClick(); switchSport(btn.dataset.sport); try{ store.set("ol_sport_pref",btn.dataset.sport); }catch(e){}
   });
 });
 Array.prototype.forEach.call(document.querySelectorAll(".mode-tile"),function(btn){
@@ -3769,7 +3803,8 @@ Array.prototype.forEach.call(document.querySelectorAll("#cricketGodFormatToggle 
 });
 $("dailyBanner").addEventListener("click",function(){
   sndClick();
-  if (S.mode!=="daily"){ setMode("daily"); }
+  var cr=S.sport==="cricket";
+  if (S.mode!=="daily" || S.cDaily!==cr){ setMode("daily",cr); S.cDaily=cr; }
   spin();
 });
 $("triviaDayBanner").addEventListener("click",function(){
@@ -3821,10 +3856,25 @@ function setBoardScope(scope){
   renderBoard(boardMode);
 }
 $("scopeAllTime").addEventListener("click",function(){ setBoardScope("all"); });
-(function(){
-  try{ var src=$("sponsorBannerFatBurgers").querySelector("img").src; if (src) $("prizeLogo").src=src; }catch(e){}
-  $("prizeCard").addEventListener("click",function(){ sndClick(); track("prize_click"); openBoard("daily","rugby"); setBoardScope("week"); $("board").hidden=false; });
-})();
+/* Flip to true once Gibson has confirmed the cricket weekly prize — until then the cricket tab shows no prize card. */
+var CRICKET_PRIZE_LIVE=false, RUGBY_PRIZE_LIVE=false;   // both prize cards stay hidden until the sponsor has confirmed the prize
+function renderPrizeCard(){
+  try{
+    var cr=S.sport==="cricket";
+    $("prizeCard").hidden = cr ? !CRICKET_PRIZE_LIVE : !RUGBY_PRIZE_LIVE;
+    if (cr ? !CRICKET_PRIZE_LIVE : !RUGBY_PRIZE_LIVE) return;
+    var img=$(cr?"sponsorBannerGibson":"sponsorBannerFatBurgers").querySelector("img");
+    if (img && img.src) $("prizeLogo").src=img.src;
+    $("prizeLogo").alt=cr?"Gibson Country Style Jerky":"Friday Fat Burgers";
+    $("prizeTitle").textContent="🏆 Weekly Prize · ";
+    var b=document.createElement("b"); b.textContent=cr?"Gibson Country Style Jerky":"Friday Fat Burgers"; $("prizeTitle").appendChild(b);
+    $("prizeSub").textContent=cr
+      ? "Play the cricket modes this week (Mon–Sun): your best score in each mode adds up. Top total wins a Gibson prize. Tap to see the board →"
+      : "Best 5 Daily Challenges of the week (Mon–Sun) added up wins a Friday Fat Burgers prize. Tap to see the board →";
+  }catch(e){}
+}
+renderPrizeCard();
+$("prizeCard").addEventListener("click",function(){ sndClick(); track(S.sport==="cricket"?"prize_click_cricket":"prize_click"); openBoard("daily",S.sport==="cricket"?"cricket":"rugby"); setBoardScope("week"); $("board").hidden=false; });
 $("scopeWeek").addEventListener("click",function(){ setBoardScope("week"); });
 $("scopeToday").addEventListener("click",function(){ setBoardScope("today"); });
 $("boardCloseBtn").addEventListener("click",function(){ $("board").hidden=true; });
@@ -3886,7 +3936,7 @@ $("demoBtn").addEventListener("click",function(){
     if (bt && (!dp || dp===todayStr())){
       var by=""; try{ by=decodeURIComponent((location.search.match(/[?&]by=([^&]*)/)||[])[1]||""); }catch(e){}
       by=by.replace(/[<>&"']/g,"").slice(0,24)||"A mate";
-      CHALLENGE={by:by, pts:parseInt(bt[1],10), day:todayStr()};
+      CHALLENGE={by:by, pts:parseInt(bt[1],10), day:todayStr(), cricket:/[?&]play=cricket-daily/.test(location.search)};
       var chip=$("challengeChip");
       chip.textContent=""; chip.appendChild(document.createTextNode("🤜 "+by+" scored ")); var bb=document.createElement("b"); bb.textContent=CHALLENGE.pts+" pts"; chip.appendChild(bb);
       chip.appendChild(document.createTextNode(" on today's Daily. Can you beat it?")); chip.hidden=false;
@@ -3894,6 +3944,14 @@ $("demoBtn").addEventListener("click",function(){
     }
   }catch(e){}
   var playParam=(location.search.match(/[?&]play=([a-z-]+)/)||[])[1];
+  /* Rugby league's off-season: land everyone on cricket unless they've picked a sport themselves
+     (their last choice is remembered) or came in on a rugby deep link (play=daily / trivia). */
+  try{
+    var sportPref=store.get("ol_sport_pref"), wantSport=sportPref || "cricket";
+    var sportQ=(location.search.match(/[?&]sport=(rugby|cricket)/)||[])[1];
+    if (sportQ) wantSport=sportQ;   // ?sport=cricket (landing page) / ?sport=rugby always wins over the saved choice
+    if (!playParam && wantSport==="cricket" && S.sport!=="cricket") switchSport("cricket");
+  }catch(e){}
   if (!store.get("ol_seen_intro")){
     store.set("ol_seen_intro","1");
     if (!playParam) setTimeout(function(){ $("rules").hidden=false; },600);   // a deep link goes straight into play instead
@@ -3904,8 +3962,9 @@ $("demoBtn").addEventListener("click",function(){
   if (playParam){
     setTimeout(function(){
       try {
-        if (playParam==="cricket-trivia" && S.sport!=="cricket") switchSport("cricket");
-        var bn=$(playParam==="daily" ? "dailyBanner" : "triviaDayBanner");
+        if ((playParam==="cricket-trivia" || playParam==="cricket-daily") && S.sport!=="cricket") switchSport("cricket");
+        if ((playParam==="daily" || playParam==="trivia") && S.sport!=="rugby") switchSport("rugby");
+        var bn=$((playParam==="daily" || playParam==="cricket-daily") ? "dailyBanner" : "triviaDayBanner");
         if (bn && !bn.hidden) bn.click();
       } catch(e){}
     },500);
